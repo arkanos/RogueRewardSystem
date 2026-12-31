@@ -22,6 +22,12 @@ void URRS_RewardSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 void URRS_RewardSubsystem::Deinitialize()
 {
+	if (CatalogLoadHandle.IsValid())
+	{
+		CatalogLoadHandle->CancelHandle();
+		CatalogLoadHandle.Reset();
+	}
+
 	AllPowerUps.Reset();
 	Generator = nullptr;
 	Super::Deinitialize();
@@ -31,6 +37,9 @@ void URRS_RewardSubsystem::StartRun(int32 Seed)
 {
 	RunSeed = Seed;
 	RunRollCount = 0;
+	CurrentFloor = 1;
+	CurrentZone = 1;
+	LuckModifier = 1.f;
 	bRunInitialized = true;
 	RunRandomStream.Initialize(RunSeed);
 	InitializeDefaultPityCounters();
@@ -41,33 +50,91 @@ void URRS_RewardSubsystem::StartRunFromRandomSeed()
 	StartRun(MakeRandomSeed());
 }
 
+void URRS_RewardSubsystem::SetCurrentFloor(int32 Floor)
+{
+	CurrentFloor = FMath::Max(Floor, 1);
+}
+
+void URRS_RewardSubsystem::SetCurrentZone(int32 Zone)
+{
+	CurrentZone = FMath::Max(Zone, 1);
+}
+
+void URRS_RewardSubsystem::SetLuckModifier(float InLuckModifier)
+{
+	LuckModifier = FMath::Max(InLuckModifier, 0.f);
+}
+
 void URRS_RewardSubsystem::RefreshPowerupCatalog()
 {
-	AllPowerUps.Reset();
-
-	UAssetManager& AssetManager = UAssetManager::Get();
-
-	TArray<FPrimaryAssetId> PowerupIds;
-	AssetManager.GetPrimaryAssetIdList(URRS_Settings::Get().GetPrimaryAssetType(), PowerupIds);
-
-	if (PowerupIds.IsEmpty())
+	if (bCatalogLoadInProgress)
 	{
 		return;
 	}
 
-	TSharedPtr<FStreamableHandle> LoadHandle = AssetManager.LoadPrimaryAssets(PowerupIds, TArray<FName>());
-	if (LoadHandle.IsValid())
+	AllPowerUps.Reset();
+	PendingCatalogIds.Reset();
+
+	UAssetManager& AssetManager = UAssetManager::Get();
+	AssetManager.GetPrimaryAssetIdList(URRS_Settings::Get().GetPrimaryAssetType(), PendingCatalogIds);
+
+	if (PendingCatalogIds.IsEmpty())
 	{
-		LoadHandle->WaitUntilComplete();
+		OnPowerupCatalogReady.Broadcast();
+		return;
 	}
 
-	for (const FPrimaryAssetId& PowerupId : PowerupIds)
+	bCatalogLoadInProgress = true;
+	CatalogLoadHandle = AssetManager.LoadPrimaryAssets(
+		PendingCatalogIds,
+		TArray<FName>(),
+		FStreamableDelegate::CreateUObject(this, &ThisClass::HandleCatalogLoaded));
+
+	if (!CatalogLoadHandle.IsValid() || CatalogLoadHandle->HasLoadCompleted())
+	{
+		HandleCatalogLoaded();
+	}
+}
+
+void URRS_RewardSubsystem::HandleCatalogLoaded()
+{
+	if (!bCatalogLoadInProgress && !AllPowerUps.IsEmpty())
+	{
+		return;
+	}
+
+	UAssetManager& AssetManager = UAssetManager::Get();
+	AllPowerUps.Reset();
+	for (const FPrimaryAssetId& PowerupId : PendingCatalogIds)
 	{
 		URRS_RewardDefinition* Powerup = AssetManager.GetPrimaryAssetObject<URRS_RewardDefinition>(PowerupId);
 		if (IsValid(Powerup) && Powerup->PowerUpTag.IsValid())
 		{
 			AllPowerUps.Add(Powerup);
 		}
+	}
+
+	bCatalogLoadInProgress = false;
+	CatalogLoadHandle.Reset();
+	PendingCatalogIds.Reset();
+	OnPowerupCatalogReady.Broadcast();
+}
+
+void URRS_RewardSubsystem::EnsureCatalogReady()
+{
+	if (!AllPowerUps.IsEmpty())
+	{
+		return;
+	}
+
+	if (!bCatalogLoadInProgress)
+	{
+		RefreshPowerupCatalog();
+	}
+
+	if (CatalogLoadHandle.IsValid())
+	{
+		CatalogLoadHandle->WaitUntilComplete();
 	}
 }
 
@@ -95,29 +162,33 @@ TArray<URRS_RewardDefinition*> URRS_RewardSubsystem::GenerateChoices(
 	EnsureRunInitialized();
 	EnsureGenerator();
 
-	if (!Generator || !PowerupComponent)
+	AActor* Owner = PowerupComponent ? PowerupComponent->GetOwner() : nullptr;
+	if (!Generator || !Owner || !Owner->HasAuthority())
 	{
 		return TArray<URRS_RewardDefinition*>();
 	}
 
-	++RunRollCount;
 	TArray<URRS_RewardDefinition*> Choices = Generator->GenerateChoices(
 		PowerupPool,
 		PowerupComponent->GetOwnedPowerUps(),
 		BuildGenerationContext(PowerupComponent),
 		NumChoices,
-		RunRandomStream);
+		RunRandomStream,
+		URRS_Settings::Get().bRestrictOfferToSingleType);
 
+	if (Choices.IsEmpty())
+	{
+		return Choices;
+	}
+
+	++RunRollCount;
 	UpdatePityCounters(Choices);
 	return Choices;
 }
 
 TArray<URRS_RewardDefinition*> URRS_RewardSubsystem::GenerateChoicesFromCatalog(URRS_RewardComponent* PowerupComponent, int32 NumChoices)
 {
-	if (AllPowerUps.IsEmpty())
-	{
-		RefreshPowerupCatalog();
-	}
+	EnsureCatalogReady();
 
 	return GenerateChoices(GetAllPowerUps(), PowerupComponent, NumChoices);
 }
@@ -170,6 +241,9 @@ int32 URRS_RewardSubsystem::MakeRandomSeed() const
 FRRS_RewardGenerationContext URRS_RewardSubsystem::BuildGenerationContext(const URRS_RewardComponent* PowerupComponent) const
 {
 	FRRS_RewardGenerationContext Context;
+	Context.CurrentFloor = CurrentFloor;
+	Context.CurrentZone = CurrentZone;
+	Context.LuckModifier = LuckModifier;
 	Context.RunSeed = RunSeed;
 	Context.RunRollCount = RunRollCount;
 	Context.RarityWeights = RarityWeights;

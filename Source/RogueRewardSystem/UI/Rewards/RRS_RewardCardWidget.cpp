@@ -15,11 +15,6 @@ void URRS_RewardChoiceListItem::Initialize(URRS_RewardDefinition* InPowerUp, int
 	CurrentStacks = InCurrentStacks;
 }
 
-void URRS_RewardCardWidget::NativeOnInitialized()
-{
-	Super::NativeOnInitialized();
-}
-
 void URRS_RewardCardWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
@@ -147,7 +142,14 @@ void URRS_RewardCardWidget::Refresh()
 
 	if (StacksText)
 	{
-		if (PowerUp && PowerUp->MaxStacks > 1)
+		if (PowerUp && PowerUp->MaxStacks <= 0 && CurrentStacks > 1)
+		{
+			StacksText->SetText(FText::Format(
+				NSLOCTEXT("RRS", "PowerupUnlimitedStacksFormat", "Stacks: {0}"),
+				FText::AsNumber(CurrentStacks)));
+			StacksText->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		else if (PowerUp && PowerUp->MaxStacks > 1)
 		{
 			StacksText->SetText(FText::Format(
 				NSLOCTEXT("RRS", "PowerupStacksFormat", "Stacks: {0}/{1}"),
@@ -165,12 +167,17 @@ void URRS_RewardCardWidget::Refresh()
 	{
 		if (PowerUp && PowerUp->Icon)
 		{
-			IconImage->SetBrushFromTexture(PowerUp->Icon, false);
-			IconImage->SetColorAndOpacity(FLinearColor::White);
+			if (AppliedIcon != PowerUp->Icon)
+			{
+				IconImage->SetBrushFromTexture(PowerUp->Icon, false);
+				IconImage->SetColorAndOpacity(FLinearColor::White);
+				AppliedIcon = PowerUp->Icon;
+			}
 			IconImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 		}
 		else if (!IsDesignTime())
 		{
+			AppliedIcon = nullptr;
 			IconImage->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
@@ -179,7 +186,11 @@ void URRS_RewardCardWidget::Refresh()
 	{
 		if (UMaterialInterface* BackgroundMaterial = GetRarityBackgroundMaterial())
 		{
-			RarityBackground->SetBrushFromMaterial(BackgroundMaterial);
+			if (AppliedRarityMaterial != BackgroundMaterial)
+			{
+				RarityBackground->SetBrushFromMaterial(BackgroundMaterial);
+				AppliedRarityMaterial = BackgroundMaterial;
+			}
 		}
 	}
 }

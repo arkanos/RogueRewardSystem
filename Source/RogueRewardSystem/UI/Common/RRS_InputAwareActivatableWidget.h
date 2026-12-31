@@ -29,4 +29,7 @@ protected:
 
 private:
 	void HandleCommonInputMethodChanged(ECommonInputType NewInputType);
+
+	bool bHasCapturedCursorState = false;
+	bool bWasMouseCursorShown = false;
 };

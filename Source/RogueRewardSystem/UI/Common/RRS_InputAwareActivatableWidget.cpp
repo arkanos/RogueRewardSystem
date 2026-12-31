@@ -105,6 +105,11 @@ void URRS_InputAwareActivatableWidget::ApplyUIInputMode()
 		}
 		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		PC->SetInputMode(InputMode);
+		if (!bHasCapturedCursorState)
+		{
+			bWasMouseCursorShown = PC->bShowMouseCursor;
+			bHasCapturedCursorState = true;
+		}
 		PC->SetShowMouseCursor(true);
 	}
 }
@@ -117,7 +122,8 @@ void URRS_InputAwareActivatableWidget::RestoreGameplayInputMode()
 		InputMode.SetHideCursorDuringCapture(false);
 		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		PC->SetInputMode(InputMode);
-		PC->SetShowMouseCursor(true);
+		PC->SetShowMouseCursor(bHasCapturedCursorState ? bWasMouseCursorShown : false);
+		bHasCapturedCursorState = false;
 	}
 }
 

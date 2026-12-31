@@ -21,7 +21,8 @@ public:
 		const FRRS_OwnedRewardList& OwnedPowerUps,
 		const FRRS_RewardGenerationContext& GenerationContext,
 		int32 NumChoices,
-		FRandomStream& RandomStream
+		FRandomStream& RandomStream,
+		bool bRestrictOfferToSingleType
 	);
 	
 private:
@@ -38,4 +39,6 @@ private:
 	float CalculateSelectionWeight(
 		const URRS_RewardDefinition* PowerUp,
 		const FRRS_RewardGenerationContext& GenerationContext) const;
+
+	static FGameplayTag GetRewardTypeTag(const URRS_RewardDefinition* PowerUp);
 };

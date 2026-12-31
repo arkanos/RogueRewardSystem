@@ -9,8 +9,8 @@ are written to the project's `Config/DefaultGame.ini` under `[/Script/RogueRewar
 
 | Property | Type | Default | Purpose |
 |---|---|---|---|
-| `PrimaryAssetType` | `FName` | `PowerUp` | Primary asset type name used by `URRS_RewardDefinition::GetPrimaryAssetId()` and by the catalog lookup |
-| `RewardDefinitionContentPaths` | `TArray<FDirectoryPath>` | one example directory | Intended as the folders to scan for reward definitions |
+| `PrimaryAssetType` | `FName` | `PowerUp` | Primary asset type name used by `URRS_RewardDefinition::GetPrimaryAssetId()` and by the catalog lookup. Discovery itself is the Asset Manager scan rule, not a folder list on this settings object |
+| `bRestrictOfferToSingleType` | `bool` | `false` | When true, an offer contains at most one card of each type. See [Generation.md](Generation.md#single-type-offers) |
 
 `static const URRS_Settings& Get()` returns the singleton via `GetDefault<URRS_Settings>()`.
 `GetPrimaryAssetType()` wraps `PrimaryAssetType` in an `FPrimaryAssetType`.
@@ -18,7 +18,8 @@ are written to the project's `Config/DefaultGame.ini` under `[/Script/RogueRewar
 ### Relationship to the Asset Manager
 
 `URRS_RewardDefinition` derives from `UPrimaryDataAsset` and returns
-`FPrimaryAssetId(URRS_Settings::Get().GetPrimaryAssetType(), GetFName())`. For the plugin's catalog to find anything,
+`FPrimaryAssetId(URRS_Settings::Get().GetPrimaryAssetType(), PackagePath)`. The package path is the id name, so two
+rewards with the same asset name in different folders do not collide. For the plugin's catalog to find anything,
 the project must declare a matching primary asset rule in the Asset Manager scan configuration — in `DefaultGame.ini`,
 under `[/Script/Engine.AssetManagerSettings]`, for example:
 
@@ -27,11 +28,8 @@ under `[/Script/Engine.AssetManagerSettings]`, for example:
 ```
 
 The `PrimaryAssetType` in that rule must equal the project's `PrimaryAssetType`. If it does not,
-`URRS_RewardSubsystem::RefreshPowerupCatalog()` finds no ids and the catalog stays empty.
-
-> `RewardDefinitionContentPaths` is currently **not read** by the plugin — the catalog uses the Asset Manager's primary
-> asset list, not these paths. Keep the folder(s) in the Asset Manager rule, not merely here. See
-> [Review.md](Review.md#settings).
+`URRS_RewardSubsystem::RefreshPowerupCatalog()` finds no ids and the catalog stays empty. There is no separate folder
+list on `URRS_Settings`; the Asset Manager rule is the only discovery path.
 
 ### Reading settings in code
 
@@ -44,7 +42,7 @@ const FPrimaryAssetType Type = Settings.GetPrimaryAssetType();
 
 | Kind of setting | Lives in |
 |---|---|
-| Asset type + content paths | Project Settings → `URRS_Settings` (`Config/DefaultGame.ini`) |
+| Asset type and `bRestrictOfferToSingleType` | Project Settings → `URRS_Settings` (`Config/DefaultGame.ini`) |
 | Asset discovery rules | Asset Manager scan config (`Config/DefaultGame.ini`) |
 | Rarity weights and pity thresholds | `URRS_RewardSubsystem::RarityWeights` (runtime, seeded to defaults in code) |
 | Per-reward weights, rarity, caps, grants | The `URRS_RewardDefinition` asset itself |

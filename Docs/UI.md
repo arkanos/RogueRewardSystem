@@ -34,7 +34,8 @@ Base for activatable widgets that must swap input modes and react to the current
 | Overridables | `NativeOnInputMethodChanged(NewInputType)`, `NativeOnGamepadInputActivated()`, `ApplyUIInputMode()`, `RestoreGameplayInputMode()` |
 
 `ApplyUIInputMode` sets `FInputModeUIOnly`, focuses `NativeGetDesiredFocusTarget()` when it supports keyboard focus,
-and shows the cursor. `RestoreGameplayInputMode` sets `FInputModeGameAndUI` with the cursor left visible.
+and shows the cursor. `RestoreGameplayInputMode` sets `FInputModeGameAndUI` and restores the cursor visibility captured
+when the UI mode was applied.
 
 ## `URRS_InputAwareButtonWidget`
 

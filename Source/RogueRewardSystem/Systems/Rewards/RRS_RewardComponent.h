@@ -41,10 +41,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RRS|Rewards")
 	bool AcquirePowerUpStacks(URRS_RewardDefinition* PowerUp, int32 StackCount);
 
+	/** Removes up to StackCount stacks. Abilities are cleared only when the count reaches zero. */
+	UFUNCTION(BlueprintCallable, Category = "RRS|Rewards")
+	bool RemovePowerUpStacks(URRS_RewardDefinition* PowerUp, int32 StackCount = 1);
+
 	UFUNCTION(BlueprintCallable)
 	void ClearPowerUps();
 
-	UFUNCTION(BlueprintCallable)
+	UFUNCTION(BlueprintCallable, Category = "RRS|Rewards")
 	int32 GetStacks(FGameplayTag PowerUpTag) const;
 
 	UFUNCTION(BlueprintCallable, Category = "Powerups|Offers")
@@ -53,11 +57,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Powerups|Offers")
 	void ClearCurrentOffer();
 
+	/** Authority: true if the choice was applied. Client: always false; the request is only dispatched. */
 	UFUNCTION(BlueprintCallable, Category = "Powerups|Offers")
-	bool RequestPowerupChoice(int32 OfferId, int32 ChoiceIndex);
+	bool RequestPowerupChoice(int32 OfferId, int32 ChoiceIndex, FGameplayTag PowerUpTag);
 
 	UFUNCTION(Server, Reliable, WithValidation)
-	void ServerRequestPowerupChoice(int32 OfferId, int32 ChoiceIndex);
+	void ServerRequestPowerupChoice(int32 OfferId, int32 ChoiceIndex, FGameplayTag PowerUpTag);
 
 	UFUNCTION(BlueprintPure, Category = "Powerups|Offers")
 	bool HasActiveOffer() const { return CurrentOfferId != INDEX_NONE && CurrentOffer.Items.Num() > 0; }
@@ -78,10 +83,13 @@ private:
 	UFUNCTION()
 	void OnRep_CurrentOfferId();
 
+	int32 MakeOfferId() const;
 	void ResolveAbilitySystemComponent();
-	bool SelectOfferedPowerup(int32 OfferId, int32 ChoiceIndex);
+	bool SelectOfferedPowerup(int32 OfferId, int32 ChoiceIndex, FGameplayTag PowerUpTag);
+	URRS_RewardDefinition* FindOfferedPowerUp(int32 ChoiceIndex, FGameplayTag PowerUpTag) const;
 	void ApplyGrantedEffects(const URRS_RewardDefinition* PowerUp, FRRS_OwnedReward& OwnedPowerUp) const;
 	void GrantAbilities(const URRS_RewardDefinition* PowerUp, FRRS_OwnedReward& OwnedPowerUp) const;
+	void RemoveLatestEffectStack(FRRS_OwnedReward& OwnedPowerUp) const;
 	void RemoveGrantedEffectsAndAbilities(FRRS_OwnedReward& OwnedPowerUp) const;
 
 	UPROPERTY(Replicated)
@@ -92,9 +100,6 @@ private:
 
 	UPROPERTY(Replicated)
 	FRRS_RewardOfferList CurrentOffer;
-
-	UPROPERTY(Transient)
-	int32 NextOfferId = 1;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAbilitySystemComponent> ASC;

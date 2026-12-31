@@ -30,7 +30,7 @@ void URRS_RewardComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME(URRS_RewardComponent, OwnedPowerUps);
+	DOREPLIFETIME_CONDITION(URRS_RewardComponent, OwnedPowerUps, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(URRS_RewardComponent, CurrentOfferId, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(URRS_RewardComponent, CurrentOffer, COND_OwnerOnly);
 }
@@ -47,7 +47,11 @@ void URRS_RewardComponent::HandlePowerupOfferReplicated()
 
 void URRS_RewardComponent::OnRep_CurrentOfferId()
 {
-	HandlePowerupOfferReplicated();
+	// The offer list is a separate property. Wait for its items unless this id is a clear.
+	if (CurrentOfferId == INDEX_NONE || CurrentOffer.Items.Num() > 0)
+	{
+		HandlePowerupOfferReplicated();
+	}
 }
 
 void URRS_RewardComponent::ResolveAbilitySystemComponent()
@@ -76,19 +80,19 @@ bool URRS_RewardComponent::AcquirePowerUpStacks(URRS_RewardDefinition* PowerUp, 
 		ResolveAbilitySystemComponent();
 	}
 
-	if (!PowerUp || !ASC || !PowerUp->PowerUpTag.IsValid() || PowerUp->MaxStacks <= 0)
+	if (!PowerUp || !ASC || !PowerUp->PowerUpTag.IsValid())
 	{
 		return false;
 	}
 
 	StackCount = FMath::Max(StackCount, 1);
-	bool bAppliedAnyStack = false;
+	int32 AppliedStacks = 0;
 	int32 NewStacks = OwnedPowerUps.GetStacks(PowerUp->PowerUpTag);
 
 	for (int32 StackIndex = 0; StackIndex < StackCount; ++StackIndex)
 	{
 		const int32 PreviousStacks = OwnedPowerUps.GetStacks(PowerUp->PowerUpTag);
-		if (PreviousStacks >= PowerUp->MaxStacks)
+		if (PowerUp->IsAtStackCap(PreviousStacks))
 		{
 			break;
 		}
@@ -107,16 +111,58 @@ bool URRS_RewardComponent::AcquirePowerUpStacks(URRS_RewardDefinition* PowerUp, 
 		}
 
 		NewStacks = OwnedPowerUp->CurrentStacks;
-		bAppliedAnyStack = true;
+		++AppliedStacks;
 	}
 
-	if (bAppliedAnyStack)
+	if (AppliedStacks > 0)
 	{
-		OnPowerupAcquired.Broadcast(PowerUp, NewStacks, StackCount);
+		OnPowerupAcquired.Broadcast(PowerUp, NewStacks, AppliedStacks);
 		OnPowerupsChanged.Broadcast();
 	}
 
-	return bAppliedAnyStack;
+	return AppliedStacks > 0;
+}
+
+bool URRS_RewardComponent::RemovePowerUpStacks(URRS_RewardDefinition* PowerUp, int32 StackCount)
+{
+	AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority() || !PowerUp || !PowerUp->PowerUpTag.IsValid() || StackCount <= 0)
+	{
+		return false;
+	}
+
+	FRRS_OwnedReward* OwnedPowerUp = OwnedPowerUps.Find(PowerUp->PowerUpTag);
+	if (!OwnedPowerUp || OwnedPowerUp->CurrentStacks <= 0)
+	{
+		return false;
+	}
+
+	if (!ASC)
+	{
+		ResolveAbilitySystemComponent();
+	}
+
+	const int32 StacksToRemove = FMath::Min(StackCount, OwnedPowerUp->CurrentStacks);
+	const bool bRemovesAll = StacksToRemove >= OwnedPowerUp->CurrentStacks;
+
+	if (ASC)
+	{
+		if (bRemovesAll)
+		{
+			RemoveGrantedEffectsAndAbilities(*OwnedPowerUp);
+		}
+		else
+		{
+			for (int32 StackIndex = 0; StackIndex < StacksToRemove; ++StackIndex)
+			{
+				RemoveLatestEffectStack(*OwnedPowerUp);
+			}
+		}
+	}
+
+	OwnedPowerUps.RemoveStacks(PowerUp->PowerUpTag, StacksToRemove);
+	OnPowerupsChanged.Broadcast();
+	return true;
 }
 
 int32 URRS_RewardComponent::CreatePowerupOffer(const TArray<URRS_RewardDefinition*>& Choices)
@@ -142,15 +188,23 @@ int32 URRS_RewardComponent::CreatePowerupOffer(const TArray<URRS_RewardDefinitio
 		return INDEX_NONE;
 	}
 
-	CurrentOfferId = NextOfferId++;
-	if (NextOfferId == INDEX_NONE)
-	{
-		NextOfferId = 1;
-	}
+	CurrentOfferId = MakeOfferId();
 
 	CurrentOffer.SetChoices(ValidChoices);
 	OnPowerupOfferChanged.Broadcast(CurrentOfferId);
 	return CurrentOfferId;
+}
+
+int32 URRS_RewardComponent::MakeOfferId() const
+{
+	int32 OfferId = INDEX_NONE;
+	do
+	{
+		OfferId = FMath::RandRange(1, MAX_int32);
+	}
+	while (OfferId == INDEX_NONE || OfferId == CurrentOfferId);
+
+	return OfferId;
 }
 
 void URRS_RewardComponent::ClearCurrentOffer()
@@ -166,7 +220,7 @@ void URRS_RewardComponent::ClearCurrentOffer()
 	OnPowerupOfferChanged.Broadcast(CurrentOfferId);
 }
 
-bool URRS_RewardComponent::RequestPowerupChoice(int32 OfferId, int32 ChoiceIndex)
+bool URRS_RewardComponent::RequestPowerupChoice(int32 OfferId, int32 ChoiceIndex, FGameplayTag PowerUpTag)
 {
 	AActor* Owner = GetOwner();
 	if (!Owner)
@@ -176,25 +230,51 @@ bool URRS_RewardComponent::RequestPowerupChoice(int32 OfferId, int32 ChoiceIndex
 
 	if (Owner->HasAuthority())
 	{
-		return SelectOfferedPowerup(OfferId, ChoiceIndex);
+		return SelectOfferedPowerup(OfferId, ChoiceIndex, PowerUpTag);
 	}
 
-	ServerRequestPowerupChoice(OfferId, ChoiceIndex);
-
-	return true;
+	ServerRequestPowerupChoice(OfferId, ChoiceIndex, PowerUpTag);
+	return false;
 }
 
-void URRS_RewardComponent::ServerRequestPowerupChoice_Implementation(int32 OfferId, int32 ChoiceIndex)
+void URRS_RewardComponent::ServerRequestPowerupChoice_Implementation(int32 OfferId, int32 ChoiceIndex, FGameplayTag PowerUpTag)
 {
-	SelectOfferedPowerup(OfferId, ChoiceIndex);
+	SelectOfferedPowerup(OfferId, ChoiceIndex, PowerUpTag);
 }
 
-bool URRS_RewardComponent::ServerRequestPowerupChoice_Validate(int32 OfferId, int32 ChoiceIndex)
+bool URRS_RewardComponent::ServerRequestPowerupChoice_Validate(int32 OfferId, int32 ChoiceIndex, FGameplayTag PowerUpTag)
 {
-	return OfferId == CurrentOfferId && ChoiceIndex >= 0 && CurrentOffer.GetChoiceAt(ChoiceIndex) != nullptr;
+	if (ChoiceIndex < 0 && !PowerUpTag.IsValid())
+	{
+		return false;
+	}
+
+	// A stale id is a normal race, not a bad client. SelectOfferedPowerup ignores it.
+	if (OfferId != CurrentOfferId)
+	{
+		return true;
+	}
+
+	return FindOfferedPowerUp(ChoiceIndex, PowerUpTag) != nullptr;
 }
 
-bool URRS_RewardComponent::SelectOfferedPowerup(int32 OfferId, int32 ChoiceIndex)
+URRS_RewardDefinition* URRS_RewardComponent::FindOfferedPowerUp(int32 ChoiceIndex, FGameplayTag PowerUpTag) const
+{
+	if (PowerUpTag.IsValid())
+	{
+		for (const FRRS_RewardOfferItem& Item : CurrentOffer.Items)
+		{
+			if (Item.PowerUpTag.MatchesTagExact(PowerUpTag) && IsValid(Item.PowerUp))
+			{
+				return Item.PowerUp;
+			}
+		}
+	}
+
+	return CurrentOffer.GetChoiceAt(ChoiceIndex);
+}
+
+bool URRS_RewardComponent::SelectOfferedPowerup(int32 OfferId, int32 ChoiceIndex, FGameplayTag PowerUpTag)
 {
 	AActor* Owner = GetOwner();
 	if (!Owner || !Owner->HasAuthority() || OfferId != CurrentOfferId)
@@ -202,7 +282,7 @@ bool URRS_RewardComponent::SelectOfferedPowerup(int32 OfferId, int32 ChoiceIndex
 		return false;
 	}
 
-	URRS_RewardDefinition* SelectedPowerUp = CurrentOffer.GetChoiceAt(ChoiceIndex);
+	URRS_RewardDefinition* SelectedPowerUp = FindOfferedPowerUp(ChoiceIndex, PowerUpTag);
 	if (!SelectedPowerUp)
 	{
 		return false;
@@ -230,14 +310,12 @@ void URRS_RewardComponent::ClearPowerUps()
 		ResolveAbilitySystemComponent();
 	}
 
-	if (!ASC)
+	if (ASC)
 	{
-		return;
-	}
-
-	for (FRRS_OwnedReward& OwnedPowerUp : OwnedPowerUps.Items)
-	{
-		RemoveGrantedEffectsAndAbilities(OwnedPowerUp);
+		for (FRRS_OwnedReward& OwnedPowerUp : OwnedPowerUps.Items)
+		{
+			RemoveGrantedEffectsAndAbilities(OwnedPowerUp);
+		}
 	}
 
 	OwnedPowerUps.Reset();
@@ -247,6 +325,7 @@ void URRS_RewardComponent::ClearPowerUps()
 
 void URRS_RewardComponent::ApplyGrantedEffects(const URRS_RewardDefinition* PowerUp, FRRS_OwnedReward& OwnedPowerUp) const
 {
+	int32 HandlesAdded = 0;
 	for (const FRRS_RewardEffectGrantConfig& EffectConfig : PowerUp->GrantedEffects)
 	{
 		if (!EffectConfig.EffectClass)
@@ -273,9 +352,12 @@ void URRS_RewardComponent::ApplyGrantedEffects(const URRS_RewardDefinition* Powe
 			if (ActiveHandle.IsValid())
 			{
 				OwnedPowerUp.ActiveEffectHandles.Add(ActiveHandle);
+				++HandlesAdded;
 			}
 		}
 	}
+
+	OwnedPowerUp.ActiveEffectHandlesPerStack.Add(HandlesAdded);
 }
 
 void URRS_RewardComponent::GrantAbilities(const URRS_RewardDefinition* PowerUp, FRRS_OwnedReward& OwnedPowerUp) const
@@ -292,6 +374,30 @@ void URRS_RewardComponent::GrantAbilities(const URRS_RewardDefinition* PowerUp, 
 	}
 }
 
+void URRS_RewardComponent::RemoveLatestEffectStack(FRRS_OwnedReward& OwnedPowerUp) const
+{
+	if (!ASC)
+	{
+		return;
+	}
+
+	int32 HandlesToRemove = 0;
+	if (!OwnedPowerUp.ActiveEffectHandlesPerStack.IsEmpty())
+	{
+		HandlesToRemove = OwnedPowerUp.ActiveEffectHandlesPerStack.Pop(EAllowShrinking::No);
+	}
+
+	HandlesToRemove = FMath::Min(HandlesToRemove, OwnedPowerUp.ActiveEffectHandles.Num());
+	for (int32 Index = 0; Index < HandlesToRemove; ++Index)
+	{
+		const FActiveGameplayEffectHandle Handle = OwnedPowerUp.ActiveEffectHandles.Pop(EAllowShrinking::No);
+		if (Handle.IsValid())
+		{
+			ASC->RemoveActiveGameplayEffect(Handle);
+		}
+	}
+}
+
 void URRS_RewardComponent::RemoveGrantedEffectsAndAbilities(FRRS_OwnedReward& OwnedPowerUp) const
 {
 	for (const FActiveGameplayEffectHandle& ActiveHandle : OwnedPowerUp.ActiveEffectHandles)
@@ -303,6 +409,7 @@ void URRS_RewardComponent::RemoveGrantedEffectsAndAbilities(FRRS_OwnedReward& Ow
 	}
 
 	OwnedPowerUp.ActiveEffectHandles.Empty();
+	OwnedPowerUp.ActiveEffectHandlesPerStack.Empty();
 
 	for (const FGameplayAbilitySpecHandle& AbilityHandle : OwnedPowerUp.GrantedAbilityHandles)
 	{

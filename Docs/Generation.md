@@ -25,10 +25,10 @@ weight table and the pity counters. The generator is a plain `UObject` holding t
 
 ### Catalog
 
-`RefreshPowerupCatalog()` asks the Asset Manager for every primary asset of the configured type, loads them
-synchronously (`LoadPrimaryAssets` + `WaitUntilComplete`), and keeps the ones that are valid with a valid `PowerUpTag`.
-`GenerateChoicesFromCatalog` refreshes lazily when the list is empty. The Asset Manager rule that makes those assets
-discoverable is described in [Settings.md](Settings.md).
+`RefreshPowerupCatalog()` asks the Asset Manager for every primary asset of the configured type and loads them
+asynchronously. `Initialize` starts that load and does not wait. `OnPowerupCatalogReady` fires when the valid
+definitions are in `AllPowerUps`. `GenerateChoicesFromCatalog` waits only if that load is still in progress. The Asset
+Manager rule that makes those assets discoverable is described in [Settings.md](Settings.md).
 
 ### Run initialization
 
@@ -43,18 +43,17 @@ The snapshot of run state handed to the generator:
 
 | Field | Populated by | Notes |
 |---|---|---|
-| `CurrentFloor` | *not set by the subsystem today* | Used by `SelectionWeightByFloor`; defaults to `1` |
-| `CurrentZone` | *not set today* | Available for consumers that build their own context |
-| `LuckModifier` | *not set today* | Multiplies every weight; defaults to `1` |
+| `CurrentFloor` | `SetCurrentFloor` | Used by `SelectionWeightByFloor`. Defaults to `1`; `StartRun` resets it |
+| `CurrentZone` | `SetCurrentZone` | Available to callers that read the context. Defaults to `1`; `StartRun` resets it |
+| `LuckModifier` | `SetLuckModifier` | Multiplies every weight. Defaults to `1`; values below `0` are clamped |
 | `OwnedTags` | `BuildGenerationContext` | Built from the component's owned list |
 | `RunSeed` | `BuildGenerationContext` | From the run |
 | `RunRollCount` | `BuildGenerationContext` | Incremented per roll |
 | `RarityWeights` | `BuildGenerationContext` | Copy of the subsystem's table |
 | `RarityPityCounters` | `BuildGenerationContext` | Copy of the subsystem's counters |
 
-`BuildGenerationContext` only fills the fields the subsystem knows about; `CurrentFloor`, `CurrentZone` and
-`LuckModifier` stay at their defaults. See [Review.md](Review.md#generation) — floor-scaled weights and the luck
-modifier are inert through the built-in path.
+`BuildGenerationContext` copies the subsystem's floor, zone, and luck into the context. Call `SetCurrentFloor`,
+`SetCurrentZone`, and `SetLuckModifier` when the run progresses. `StartRun` resets floor and zone to `1` and luck to `1`.
 
 ## Rarity weights and pity
 
@@ -73,33 +72,40 @@ Defaults installed by `InitializeDefaultRarityWeights()` when the table is empty
 multiplied by `PityWeightMultiplier`.
 
 `FRRS_RewardRarityPityCounter` tracks `OffersSinceSeen` per rarity. `UpdatePityCounters(OfferedChoices)` **resets** a
-rarity to `0` when it appears in the offered set and **increments** every other rarity. Note the counters respond to
-what was *offered*, not what was *picked* — see [Review.md](Review.md#generation).
+rarity to `0` when it appears in the offered set and **increments** every other rarity. This is intentional: pity
+responds to what was *shown*, not what was picked. Passing on a legendary still resets its pity.
 
 ## Roll algorithm
 
 `URRS_RewardSubsystem::GenerateChoices(Pool, Component, NumChoices)`:
 
 1. `EnsureRunInitialized()` and `EnsureGenerator()`.
-2. Bail with an empty array if there is no generator or no component.
-3. `++RunRollCount`.
-4. `Generator->GenerateChoices(Pool, Component->GetOwnedPowerUps(), Context, NumChoices, RunRandomStream)`.
-5. `UpdatePityCounters(choices)`; return the choices.
+2. Bail with an empty array if there is no generator, no component, or the component owner has no authority. Clients must not advance the run stream.
+3. `Generator->GenerateChoices(...)`, passing `URRS_Settings::Get().bRestrictOfferToSingleType`.
+4. If the result is empty, return it without changing `RunRollCount` or pity.
+5. Otherwise `++RunRollCount`, `UpdatePityCounters(choices)`, and return the choices.
 
 `URRS_RewardGenerator::GenerateChoices`:
 
 1. Build the candidate pool: every pool entry that is valid and passes `IsEligible`.
 2. Return empty if nothing is eligible.
 3. Clamp `NumChoices` to `[1, pool size]`.
-4. Repeatedly `PickWeighted` a candidate, append it, and remove it from the pool (no duplicates within one offer).
+4. Repeatedly `PickWeighted` a candidate and remove it from the pool. If `bRestrictOfferToSingleType` is set, also remove every remaining candidate of that type (see below).
+
+### Single-type offers
+
+Controlled by `bRestrictOfferToSingleType` on [URRS_Settings](Settings.md). Lumina turns it on in `Config/DefaultGame.ini`.
+
+A reward's type is the direct parent of `PowerUpTag`. `Powerup.Attack.5` and `Powerup.Attack.10` are both type `Powerup.Attack`. A tag with no parent is its own type.
+
+When the option is on, each type appears on at most one card in an offer, whatever `NumChoices` is. The requested count is not a threshold. If fewer eligible types exist than requested cards, the offer is shorter rather than repeating a type. The next offer may use those types again.
 
 ### Eligibility (`IsEligible`)
 
 A definition is eligible when:
 
 - it is valid and has a valid `PowerUpTag`,
-- `MaxStacks > 0`,
-- the owner does not already have it at `MaxStacks`,
+- `MaxStacks <= 0` (unlimited) or the owner is below `MaxStacks`,
 - the owner's owned tag container `HasAll(RequiredTags)`,
 - the owner's owned tag container does **not** `HasAny(ExcludedTags)`.
 
@@ -115,16 +121,16 @@ weight *= max(LuckModifier, 0)
 
 ### `PickWeighted`
 
-Sums the weights of the pool, rolls `FRandRange(0, TotalWeight)`, walks the pool accumulating weights and returns the
-first entry whose running total reaches the roll. Returns `nullptr` when the total weight is zero, and falls back to
-the last pool entry otherwise (a floating-point edge case; see [Review.md](Review.md#generation)).
+Caches each candidate's weight once, sums that cache, rolls `FRandRange(0, TotalWeight)`, and walks the cached
+weights. Returns `nullptr` when the total weight is zero. If the roll overshoots from floating point, it falls back
+to the last entry with a positive weight.
 
 ## Determinism
 
-The stream is seeded once per run. Because `RunRollCount` and the pity counters are part of the flow, replaying a run
-from the same seed with the same call sequence (same pools, same number of choices per roll, same component state)
-reproduces the same offers. Anything that rolls on the client as well as the server breaks that — generation should be
-authority-side only; see [Review.md](Review.md#generation).
+The stream is seeded once per run. Because `RunRollCount` and the pity counters are part of the flow, replaying a run from the same seed
+with the same call sequence (same pools, same number of choices per roll, same component state) reproduces the same
+offers. `GenerateChoices` returns empty unless the component owner has authority, so a client call does not advance
+the run stream.
 
 ## Minimal wiring
 

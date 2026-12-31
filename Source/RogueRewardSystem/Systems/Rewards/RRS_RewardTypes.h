@@ -88,6 +88,10 @@ struct FRRS_OwnedReward : public FFastArraySerializerItem
 	UPROPERTY(NotReplicated)
 	TArray<FActiveGameplayEffectHandle> ActiveEffectHandles;
 
+	/** How many entries in ActiveEffectHandles belong to each applied stack, oldest first. */
+	UPROPERTY(NotReplicated)
+	TArray<int32> ActiveEffectHandlesPerStack;
+
 	UPROPERTY(NotReplicated)
 	TArray<FGameplayAbilitySpecHandle> GrantedAbilityHandles;
 };
@@ -109,6 +113,7 @@ struct FRRS_OwnedRewardList : public FFastArraySerializer
 	FRRS_OwnedReward* Find(FGameplayTag PowerUpTag);
 	const FRRS_OwnedReward* Find(FGameplayTag PowerUpTag) const;
 	FRRS_OwnedReward* AddStacks(FGameplayTag PowerUpTag, int32 StackDelta = 1);
+	int32 RemoveStacks(FGameplayTag PowerUpTag, int32 StackDelta = 1);
 	void Reset();
 	int32 GetStacks(FGameplayTag PowerUpTag) const;
 	FGameplayTagContainer BuildOwnedTagContainer() const;

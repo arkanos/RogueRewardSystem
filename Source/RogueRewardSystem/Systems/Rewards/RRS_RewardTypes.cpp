@@ -72,6 +72,37 @@ FRRS_OwnedReward* FRRS_OwnedRewardList::AddStacks(FGameplayTag PowerUpTag, int32
 	return &NewItem;
 }
 
+int32 FRRS_OwnedRewardList::RemoveStacks(FGameplayTag PowerUpTag, int32 StackDelta)
+{
+	if (!PowerUpTag.IsValid() || StackDelta <= 0)
+	{
+		return 0;
+	}
+
+	const int32 ItemIndex = Items.IndexOfByPredicate([PowerUpTag](const FRRS_OwnedReward& Item)
+	{
+		return Item.PowerUpTag.MatchesTagExact(PowerUpTag);
+	});
+	if (ItemIndex == INDEX_NONE)
+	{
+		return 0;
+	}
+
+	const int32 Removed = FMath::Min(StackDelta, Items[ItemIndex].CurrentStacks);
+	Items[ItemIndex].CurrentStacks -= Removed;
+	if (Items[ItemIndex].CurrentStacks <= 0)
+	{
+		Items.RemoveAt(ItemIndex);
+		MarkArrayDirty();
+	}
+	else
+	{
+		MarkItemDirty(Items[ItemIndex]);
+	}
+
+	return Removed;
+}
+
 void FRRS_OwnedRewardList::Reset()
 {
 	Items.Reset();

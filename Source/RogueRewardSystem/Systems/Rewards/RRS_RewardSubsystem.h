@@ -11,6 +11,8 @@ class URRS_RewardDefinition;
 class URRS_RewardComponent;
 class URRS_RewardGenerator;
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FRRS_OnRewardCatalogReady);
+
 UCLASS()
 class ROGUEREWARDSYSTEM_API URRS_RewardSubsystem : public UGameInstanceSubsystem
 {
@@ -26,6 +28,28 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Powerups|Run")
 	void StartRunFromRandomSeed();
 
+	UFUNCTION(BlueprintCallable, Category = "Powerups|Run")
+	void SetCurrentFloor(int32 Floor);
+
+	UFUNCTION(BlueprintCallable, Category = "Powerups|Run")
+	void SetCurrentZone(int32 Zone);
+
+	UFUNCTION(BlueprintCallable, Category = "Powerups|Run")
+	void SetLuckModifier(float LuckModifier);
+
+	UFUNCTION(BlueprintPure, Category = "Powerups|Run")
+	int32 GetCurrentFloor() const { return CurrentFloor; }
+
+	UFUNCTION(BlueprintPure, Category = "Powerups|Run")
+	int32 GetCurrentZone() const { return CurrentZone; }
+
+	UFUNCTION(BlueprintPure, Category = "Powerups|Run")
+	float GetLuckModifier() const { return LuckModifier; }
+
+	UPROPERTY(BlueprintAssignable, Category = "Powerups|Catalog")
+	FRRS_OnRewardCatalogReady OnPowerupCatalogReady;
+
+	/** Starts an asynchronous catalog load. Does not block. Broadcasts OnPowerupCatalogReady when finished. */
 	UFUNCTION(BlueprintCallable, Category = "Powerups|Catalog")
 	void RefreshPowerupCatalog();
 
@@ -75,6 +99,10 @@ public:
 private:
 	void EnsureRunInitialized();
 	void EnsureGenerator();
+	void EnsureCatalogReady();
+
+	UFUNCTION()
+	void HandleCatalogLoaded();
 	int32 MakeRandomSeed() const;
 	FRRS_RewardGenerationContext BuildGenerationContext(const URRS_RewardComponent* PowerupComponent) const;
 	void UpdatePityCounters(const TArray<URRS_RewardDefinition*>& OfferedChoices);
@@ -103,5 +131,18 @@ private:
 	int32 RunRollCount = 0;
 
 	UPROPERTY(Transient)
+	int32 CurrentFloor = 1;
+
+	UPROPERTY(Transient)
+	int32 CurrentZone = 1;
+
+	UPROPERTY(Transient)
+	float LuckModifier = 1.f;
+
+	UPROPERTY(Transient)
 	bool bRunInitialized = false;
+
+	TArray<FPrimaryAssetId> PendingCatalogIds;
+	TSharedPtr<struct FStreamableHandle> CatalogLoadHandle;
+	bool bCatalogLoadInProgress = false;
 };

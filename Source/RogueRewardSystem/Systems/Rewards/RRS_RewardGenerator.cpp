@@ -7,14 +7,25 @@
 #include "RRS_RewardDefinition.h"
 #include "Curves/CurveFloat.h"
 
+FGameplayTag URRS_RewardGenerator::GetRewardTypeTag(const URRS_RewardDefinition* PowerUp)
+{
+	if (!IsValid(PowerUp) || !PowerUp->PowerUpTag.IsValid())
+	{
+		return FGameplayTag();
+	}
+
+	const FGameplayTag Parent = PowerUp->PowerUpTag.RequestDirectParent();
+	return Parent.IsValid() ? Parent : PowerUp->PowerUpTag;
+}
+
 bool URRS_RewardGenerator::IsEligible(const URRS_RewardDefinition* PowerUp, const FRRS_OwnedRewardList& OwnedPowerUps) const
 {
 	if (!IsValid(PowerUp)) return false;
-	if (!PowerUp->PowerUpTag.IsValid() || PowerUp->MaxStacks <= 0) return false;
+	if (!PowerUp->PowerUpTag.IsValid()) return false;
 
 	if (const FRRS_OwnedReward* Existing = OwnedPowerUps.Find(PowerUp->PowerUpTag))
 	{
-		if (Existing->CurrentStacks >= PowerUp->MaxStacks)
+		if (PowerUp->IsAtStackCap(Existing->CurrentStacks))
 		{
 			return false;
 		}
@@ -81,16 +92,15 @@ URRS_RewardDefinition* URRS_RewardGenerator::PickWeighted(const TArray<URRS_Rewa
 		return nullptr;
 	}
 
+	TArray<float> Weights;
+	Weights.SetNum(Pool.Num());
+
 	float TotalWeight = 0.f;
-
-	for (const URRS_RewardDefinition* PowerUp : Pool)
+	for (int32 Index = 0; Index < Pool.Num(); ++Index)
 	{
-		if (!IsValid(PowerUp))
-		{
-			continue;
-		}
-
-		TotalWeight += CalculateSelectionWeight(PowerUp, GenerationContext);
+		const float Weight = IsValid(Pool[Index]) ? CalculateSelectionWeight(Pool[Index], GenerationContext) : 0.f;
+		Weights[Index] = Weight;
+		TotalWeight += Weight;
 	}
 
 	if (TotalWeight <= 0.f)
@@ -101,23 +111,24 @@ URRS_RewardDefinition* URRS_RewardGenerator::PickWeighted(const TArray<URRS_Rewa
 	const float Roll = RandomStream.FRandRange(0.f, TotalWeight);
 
 	float RunningWeight = 0.f;
-
-	for (URRS_RewardDefinition* PowerUp : Pool)
+	for (int32 Index = 0; Index < Pool.Num(); ++Index)
 	{
-		if (!IsValid(PowerUp))
-		{
-			continue;
-		}
-
-		RunningWeight += CalculateSelectionWeight(PowerUp, GenerationContext);
-
+		RunningWeight += Weights[Index];
 		if (Roll <= RunningWeight)
 		{
-			return PowerUp;
+			return Pool[Index];
 		}
 	}
 
-	return Pool.Last();
+	for (int32 Index = Pool.Num() - 1; Index >= 0; --Index)
+	{
+		if (Weights[Index] > 0.f)
+		{
+			return Pool[Index];
+		}
+	}
+
+	return nullptr;
 }
 
 TArray<URRS_RewardDefinition*> URRS_RewardGenerator::GenerateChoices(
@@ -125,7 +136,8 @@ TArray<URRS_RewardDefinition*> URRS_RewardGenerator::GenerateChoices(
 	const FRRS_OwnedRewardList& OwnedPowerUps,
 	const FRRS_RewardGenerationContext& GenerationContext,
 	int32 NumChoices,
-	FRandomStream& RandomStream)
+	FRandomStream& RandomStream,
+	bool bRestrictOfferToSingleType)
 {
 	TArray<URRS_RewardDefinition*> CandidatePool;
 	
@@ -158,8 +170,16 @@ TArray<URRS_RewardDefinition*> URRS_RewardGenerator::GenerateChoices(
 		if (!Chosen) break;
 		
 		Result.Add(Chosen);
-
 		CandidatePool.RemoveSingleSwap(Chosen, EAllowShrinking::No);
+
+		if (bRestrictOfferToSingleType)
+		{
+			const FGameplayTag ChosenType = GetRewardTypeTag(Chosen);
+			CandidatePool.RemoveAll([&ChosenType](const URRS_RewardDefinition* PowerUp)
+			{
+				return GetRewardTypeTag(PowerUp) == ChosenType;
+			});
+		}
 	}
 
 	return Result;

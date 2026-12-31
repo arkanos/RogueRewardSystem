@@ -12,17 +12,18 @@ class ROGUEREWARDSYSTEM_API URRS_Settings : public UDeveloperSettings
 	GENERATED_BODY()
 
 public:
-	URRS_Settings();
-
 	static const URRS_Settings& Get();
 
 	/** Primary asset type used by URRS_RewardDefinition (must match Asset Manager scan config). */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Catalog")
 	FName PrimaryAssetType = TEXT("PowerUp");
 
-	/** Default content paths scanned for reward definitions when using the subsystem catalog. */
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Catalog")
-	TArray<FDirectoryPath> RewardDefinitionContentPaths;
+	/**
+	 * Limits each power-up type to one card per offer.
+	 * Type is the direct parent of PowerUpTag (Powerup.Attack.5 and Powerup.Attack.10 are both Powerup.Attack).
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Generation")
+	bool bRestrictOfferToSingleType = false;
 
 	FPrimaryAssetType GetPrimaryAssetType() const;
 };

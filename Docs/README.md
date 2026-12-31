@@ -7,7 +7,7 @@ Index for the deep-dive docs of `Plugins/RogueRewardSystem` (Unreal Engine 5.8 r
 | [Rewards.md](Rewards.md) | Understand the reward asset, ownership/offer serializers, and `URRS_RewardComponent` (granting, stacking, replication, choice RPC) |
 | [Generation.md](Generation.md) | Understand the catalog, run seed, rarity weights, pity, and the selection algorithm |
 | [UI.md](UI.md) | Wire up the selection screen and reward cards, or extend the input-aware widget bases |
-| [Settings.md](Settings.md) | Configure the primary asset type and content paths |
+| [Settings.md](Settings.md) | Configure the primary asset type and single-type offers |
 | [Review.md](Review.md) | Audit the plugin: known defects, risks and suggested fixes |
 
 ## Conventions used in these docs

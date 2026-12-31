@@ -220,7 +220,7 @@ void URRS_RewardSelectionWidget::HandleCardSelected(URRS_RewardDefinition* Power
 	{
 		if (SourceOfferId != INDEX_NONE)
 		{
-			PowerupComponent->RequestPowerupChoice(SourceOfferId, ChoiceIndex);
+			PowerupComponent->RequestPowerupChoice(SourceOfferId, ChoiceIndex, PowerUp->PowerUpTag);
 		}
 	}
 
@@ -422,6 +422,11 @@ void URRS_RewardSelectionWidget::ApplyPlayerPause()
 
 	APlayerController* PC = GetOwningPlayer();
 	if (!PC || !PC->IsLocalController())
+	{
+		return;
+	}
+
+	if (const UWorld* World = GetWorld(); World && World->IsPaused())
 	{
 		return;
 	}

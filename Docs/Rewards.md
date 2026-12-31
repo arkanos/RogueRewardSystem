@@ -13,14 +13,14 @@ A `UPrimaryDataAsset`, so it participates in the Asset Manager catalog. Its iden
 
 | Property | Type | Purpose |
 |---|---|---|
-| `PowerUpTag` | `FGameplayTag` | **Required.** Identity of the reward. Ownership is keyed on this tag, and it must be unique per definition |
+| `PowerUpTag` | `FGameplayTag` | **Required.** Identity of the reward. Ownership is keyed on this tag, and it must be unique per definition. Its direct parent is the type used by `bRestrictOfferToSingleType`, which allows at most one card of that type per offer (see [Generation.md](Generation.md#single-type-offers)) |
 | `Name` | `FText` | Card title |
 | `Description` | `FText` | Card body |
 | `Icon` | `UTexture2D*` | Card icon (optional) |
 | `Rarity` | `ERRS_RewardRarity` | Drives the card style and the rarity weight multiplier |
 | `SelectionWeight` | `float` | Base weight in the roll (default `1`) |
 | `SelectionWeightByFloor` | `UCurveFloat*` | Optional curve multiplied by the base weight, evaluated at the context's `CurrentFloor` |
-| `MaxStacks` | `int32` | How many times the reward can be owned; `<= 0` makes it ineligible |
+| `MaxStacks` | `int32` | How many times the reward can be owned. `<= 0` means unlimited |
 | `GrantedEffects` | `TArray<FRRS_RewardEffectGrantConfig>` | Gameplay effects applied per acquired stack |
 | `GrantedAbilities` | `TArray<TSubclassOf<UGameplayAbility>>` | Abilities granted on the first stack |
 | `RequiredTags` | `FGameplayTagContainer` | The owner must already own all of these |
@@ -96,44 +96,49 @@ AcquirePowerUp(PowerUp)              → AcquirePowerUpStacks(PowerUp, 1)
 AcquirePowerUpStacks(PowerUp, N)     → authority only, clamps to MaxStacks, applies per stack
 ```
 
-`AcquirePowerUpStacks` requires authority, a valid definition with a valid `PowerUpTag` and `MaxStacks > 0`, and a
+`AcquirePowerUpStacks` requires authority, a valid definition with a valid `PowerUpTag`, and a
 resolved `ASC`. For each stack below the cap it:
 
 1. adds a stack through `OwnedPowerUps.AddStacks(Tag)`,
 2. applies every entry in `GrantedEffects`,
 3. grants `GrantedAbilities` **only on the first stack**,
-4. broadcasts `OnPowerupAcquired` and `OnPowerupsChanged` if anything was applied.
+4. broadcasts `OnPowerupAcquired` (`AddedStacks` is the number actually applied, after the `MaxStacks` clamp) and `OnPowerupsChanged` if anything was applied.
 
 The return value is whether at least one stack was applied.
 
-`ClearPowerUps()` removes every granted effect and ability, resets the owned list, clears the current offer and
-broadcasts `OnPowerupsChanged`. It needs a resolved `ASC`; without one it returns early.
+`ClearPowerUps()` always resets the owned list, clears the current offer and broadcasts `OnPowerupsChanged`. Effect
+and ability removal runs only when an ability system can be resolved.
+
+`RemovePowerUpStacks(PowerUp, N)` is the single-reward inverse. It is authority-only. Each removed stack drops the
+effect handles recorded for that stack. Granted abilities stay until the stack count reaches zero, then they are
+cleared and the owned entry is removed. It broadcasts `OnPowerupsChanged`.
 
 ### Offers and choices
 
 | Function | Authority | Behavior |
 |---|---|---|
-| `CreatePowerupOffer(Choices)` | required | Filters invalid definitions, assigns a fresh `CurrentOfferId` (`NextOfferId++`, wrapping past `INDEX_NONE` back to `1`), stores the choices, broadcasts `OnPowerupOfferChanged`, returns the id (or `INDEX_NONE` if nothing valid) |
+| `CreatePowerupOffer(Choices)` | required | Filters invalid definitions, assigns a random `CurrentOfferId` other than `INDEX_NONE` and the previous id, stores the choices, broadcasts `OnPowerupOfferChanged`, returns the id (or `INDEX_NONE` if nothing valid) |
 | `ClearCurrentOffer()` | required | Resets id and list, broadcasts |
-| `RequestPowerupChoice(OfferId, ChoiceIndex)` | any | Authority → selects directly. Otherwise sends `ServerRequestPowerupChoice` and returns `true` |
+| `RequestPowerupChoice(OfferId, ChoiceIndex, PowerUpTag)` | any | Authority → selects by tag, then by index, and returns whether it was applied. Client → sends `ServerRequestPowerupChoice` and returns `false` (dispatched, not accepted) |
 | `ServerRequestPowerupChoice` | `Server, Reliable, WithValidation` | Applies the selection on the server |
 | `HasActiveOffer()` | any | `CurrentOfferId != INDEX_NONE && CurrentOffer.Items.Num() > 0` |
 | `GetCurrentOfferChoices()` | any | The replicated offer's definitions |
 
-Validation (`ServerRequestPowerupChoice_Validate`) requires the id to still be current, a non-negative index, and a
-definition present at that index. `SelectOfferedPowerup` re-checks authority and the id, acquires the chosen
-definition, and clears the offer on success.
+Validation (`ServerRequestPowerupChoice_Validate`) accepts a stale offer id. A current id requires a matching
+`PowerUpTag` or a definition at `ChoiceIndex`. `SelectOfferedPowerup` resolves the tag first and falls back to the
+index, then re-checks authority and the id, acquires the chosen definition, and clears the offer on success.
 
 Replication conditions:
 
 ```cpp
-DOREPLIFETIME(URRS_RewardComponent, OwnedPowerUps);                                  // everyone (see Review R-1)
+DOREPLIFETIME_CONDITION(URRS_RewardComponent, OwnedPowerUps, COND_OwnerOnly);
 DOREPLIFETIME_CONDITION(URRS_RewardComponent, CurrentOfferId, COND_OwnerOnly);
 DOREPLIFETIME_CONDITION(URRS_RewardComponent, CurrentOffer, COND_OwnerOnly);
 ```
 
-`OnRep_CurrentOfferId` re-broadcasts `OnPowerupOfferChanged`, so the UI refreshes when the id replicate arrives even
-if the list entries arrive later.
+`OnRep_CurrentOfferId` broadcasts `OnPowerupOfferChanged` only when the id is a clear (`INDEX_NONE`) or the offer
+list already has items. If the id arrives first, the list's `PostReplicatedAdd` broadcasts once the choices are
+present.
 
 ## Granting to GAS
 

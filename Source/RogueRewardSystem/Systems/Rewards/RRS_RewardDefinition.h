@@ -40,8 +40,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RRS|Generation")
 	TObjectPtr<UCurveFloat> SelectionWeightByFloor;
 
+	/** Maximum owned stacks. `<= 0` means unlimited. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
 	int32 MaxStacks = 1;
+
+	bool IsAtStackCap(int32 CurrentStacks) const
+	{
+		return MaxStacks > 0 && CurrentStacks >= MaxStacks;
+	}
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RRS|Effects")
 	TArray<FRRS_RewardEffectGrantConfig> GrantedEffects;

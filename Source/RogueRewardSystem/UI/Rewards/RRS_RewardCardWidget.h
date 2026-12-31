@@ -58,7 +58,6 @@ public:
 	UCommonButtonBase* GetSelectButton() { return this; }
 
 protected:
-	virtual void NativeOnInitialized() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeOnListItemObjectSet(UObject* ListItemObject) override;
 	virtual void NativeOnInputHighlightChanged() override;
@@ -150,4 +149,10 @@ private:
 
 	UPROPERTY(Transient)
 	bool bIsHighlighted = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> AppliedIcon = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> AppliedRarityMaterial = nullptr;
 };
